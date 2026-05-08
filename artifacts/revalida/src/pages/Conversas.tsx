@@ -1,22 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MessageCircle, Users, Lock, Loader2, Globe } from "lucide-react";
+import { MessageCircle, Users, Lock, Loader2, Globe, ChevronRight } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { format, isToday, isYesterday } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { toast } from "sonner";
+import { useLocation } from "wouter";
 import { useAuth } from "@/contexts/AuthContext";
 import { Badge } from "@/components/ui/badge";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { ChatMessageBubble } from "@/components/chat/ChatMessageBubble";
 import { ChatInputBar } from "@/components/chat/ChatInputBar";
 import { ChatGlassButton } from "@/components/chat/ChatGlassButton";
+import { formatInitials } from "@/lib/format";
 import {
   fetchGlobalMessages,
   sendGlobalMessage,
   subscribeToGlobalMessages,
+  fetchDirectConversations,
+  subscribeToAllDirectMessages,
   type ChatMessage,
+  type DirectConversation,
 } from "@/lib/chatService";
 
 type ChatTab = "global" | "diretas" | "grupos";
+
+// ── Shared time formatters ─────────────────────────────────────────────────────
 
 function formatMessageTime(iso: string): string {
   try {
@@ -48,6 +56,20 @@ function isSameDay(a: string, b: string): boolean {
   }
 }
 
+/** Short time label for conversation list items */
+function formatConvTime(iso: string): string {
+  try {
+    const d = new Date(iso);
+    if (isToday(d)) return format(d, "HH:mm");
+    if (isYesterday(d)) return "Ontem";
+    return format(d, "dd/MM", { locale: ptBR });
+  } catch {
+    return "";
+  }
+}
+
+// ── Page ───────────────────────────────────────────────────────────────────────
+
 export default function Conversas() {
   const { user, profile } = useAuth();
   const [activeTab, setActiveTab] = useState<ChatTab>("global");
@@ -68,19 +90,15 @@ export default function Conversas() {
             <Globe className="h-3.5 w-3.5" />
             Global
           </ChatGlassButton>
+
           <ChatGlassButton
             active={activeTab === "diretas"}
             onClick={() => setActiveTab("diretas")}
           >
             <Users className="h-3.5 w-3.5" />
             Diretas
-            <Badge
-              variant="secondary"
-              className="text-[9px] px-1.5 py-0 h-4 ml-0.5 font-semibold"
-            >
-              em breve
-            </Badge>
           </ChatGlassButton>
+
           <ChatGlassButton
             active={activeTab === "grupos"}
             onClick={() => setActiveTab("grupos")}
@@ -100,9 +118,16 @@ export default function Conversas() {
       {/* Tab content */}
       <div className="flex-1 min-h-0">
         {activeTab === "global" && (
-          <GlobalChat userId={user?.id ?? null} senderName={profile?.display_name || profile?.name || user?.name || "Usuário"} />
+          <GlobalChat
+            userId={user?.id ?? null}
+            senderName={
+              profile?.display_name || profile?.name || user?.name || "Usuário"
+            }
+          />
         )}
-        {activeTab === "diretas" && <ComingSoon label="Conversas diretas" />}
+        {activeTab === "diretas" && (
+          <DirectConversationList userId={user?.id ?? null} />
+        )}
         {activeTab === "grupos" && <ComingSoon label="Grupos de estudo" />}
       </div>
     </div>
@@ -245,7 +270,107 @@ function GlobalChat({ userId, senderName }: GlobalChatProps) {
   );
 }
 
-// ── Empty state ────────────────────────────────────────────────────────────────
+// ── Direct Conversation List ───────────────────────────────────────────────────
+
+interface DirectConversationListProps {
+  userId: string | null;
+}
+
+function DirectConversationList({ userId }: DirectConversationListProps) {
+  const [, setLocation] = useLocation();
+  const [conversations, setConversations] = useState<DirectConversation[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    if (!userId) return;
+    try {
+      const convs = await fetchDirectConversations(userId);
+      setConversations(convs);
+    } catch {
+      toast.error("Não foi possível carregar as conversas");
+    } finally {
+      setLoading(false);
+    }
+  }, [userId]);
+
+  // Initial load
+  useEffect(() => {
+    setLoading(true);
+    load();
+  }, [load]);
+
+  // Realtime: when a new direct message arrives that involves the current user,
+  // reload the list so it reflects the latest message preview and ordering.
+  useEffect(() => {
+    if (!userId) return;
+    const unsubscribe = subscribeToAllDirectMessages((msg) => {
+      // Check if the current user is a participant in this room
+      const parts = msg.room_id.split(":");
+      if (parts.length === 3 && (parts[1] === userId || parts[2] === userId)) {
+        load();
+      }
+    });
+    return unsubscribe;
+  }, [userId, load]);
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-full">
+        <Loader2 className="h-5 w-5 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  if (conversations.length === 0) {
+    return <EmptyDirectList />;
+  }
+
+  return (
+    <div className="overflow-y-auto h-full">
+      <div className="divide-y divide-border/40">
+        <AnimatePresence initial={false}>
+          {conversations.map((conv, i) => (
+            <motion.button
+              key={conv.roomId}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.2, delay: i * 0.03 }}
+              onClick={() => setLocation(`/conversas/direto/${conv.partnerId}`)}
+              className="w-full flex items-center gap-3 px-4 py-3.5 hover:bg-muted/40 active:bg-muted/60 transition-colors text-left"
+            >
+              {/* Avatar */}
+              <Avatar className="h-11 w-11 shrink-0 border border-border/60">
+                <AvatarFallback className="gradient-primary text-white text-sm font-bold">
+                  {formatInitials(conv.partnerName)}
+                </AvatarFallback>
+              </Avatar>
+
+              {/* Name + preview */}
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-sm text-foreground truncate">
+                    {conv.partnerName}
+                  </span>
+                  <span className="text-[11px] text-muted-foreground shrink-0">
+                    {formatConvTime(conv.lastMessageAt)}
+                  </span>
+                </div>
+                <p className="text-sm text-muted-foreground truncate mt-0.5 leading-snug">
+                  {conv.lastMessage}
+                </p>
+              </div>
+
+              {/* Chevron */}
+              <ChevronRight className="h-4 w-4 text-muted-foreground/40 shrink-0" />
+            </motion.button>
+          ))}
+        </AnimatePresence>
+      </div>
+    </div>
+  );
+}
+
+// ── Empty states ───────────────────────────────────────────────────────────────
 
 function EmptyChat() {
   return (
@@ -259,6 +384,29 @@ function EmptyChat() {
           Seja o primeiro a enviar uma mensagem
         </p>
       </div>
+    </div>
+  );
+}
+
+function EmptyDirectList() {
+  const [, setLocation] = useLocation();
+  return (
+    <div className="flex flex-col items-center justify-center h-full gap-4 text-center px-8 py-12">
+      <div className="w-14 h-14 rounded-full bg-muted flex items-center justify-center">
+        <Users className="h-6 w-6 text-muted-foreground" strokeWidth={1.5} />
+      </div>
+      <div>
+        <p className="font-semibold text-foreground">Nenhuma conversa ainda</p>
+        <p className="text-sm text-muted-foreground mt-1 leading-relaxed">
+          Inicie uma conversa pela lista de colegas online
+        </p>
+      </div>
+      <button
+        onClick={() => setLocation("/treino")}
+        className="text-sm font-medium text-primary hover:underline"
+      >
+        Ver colegas online →
+      </button>
     </div>
   );
 }
