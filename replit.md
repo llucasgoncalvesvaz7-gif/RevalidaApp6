@@ -1,45 +1,80 @@
-# [Project name]
+# Revalida — 2ª Fase
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+Plataforma de estudos para médicos que se preparam para a prova prática do Revalida (OSCE), com treino multiplayer em tempo real, checklists clínicos, gamificação e chat entre usuários.
 
 ## Run & Operate
 
-- `pnpm --filter @workspace/api-server run dev` — run the API server (port 5000)
-- `pnpm run typecheck` — full typecheck across all packages
-- `pnpm run build` — typecheck + build all packages
-- `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
-- `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
-- Required env: `DATABASE_URL` — Postgres connection string
+- `pnpm --filter @workspace/revalida run dev` — rodar o frontend (porta 21831, path `/`)
+- `pnpm run typecheck` — checar tipos em todos os pacotes
+- `pnpm run build` — typecheck + build
+- Secrets necessários: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`
 
 ## Stack
 
 - pnpm workspaces, Node.js 24, TypeScript 5.9
-- API: Express 5
-- DB: PostgreSQL + Drizzle ORM
-- Validation: Zod (`zod/v4`), `drizzle-zod`
-- API codegen: Orval (from OpenAPI spec)
-- Build: esbuild (CJS bundle)
+- Frontend: React 19, Vite 7, Tailwind CSS v4
+- Backend: Supabase (Auth + Realtime + PostgreSQL)
+- Routing: wouter
+- Animations: framer-motion
+- UI: shadcn/ui + Radix primitives
 
 ## Where things live
 
-_Populate as you build — short repo map plus pointers to the source-of-truth file for DB schema, API contracts, theme files, etc._
+```
+artifacts/revalida/
+  src/
+    pages/           — uma página por rota
+      admin/         — painel admin (checklists, resumos, notícias, observabilidade)
+      training/      — fluxo de treino (seleção de papel, config, estação)
+      Conversas.tsx  — chat global (v1)
+    components/
+      chat/          — design system do chat (ChatGlassPanel, ChatGlassButton, ChatMessageBubble, ChatInputBar)
+      training/      — componentes do treino multiplayer
+      ui/            — shadcn/ui base components
+    contexts/
+      AuthContext.tsx       — auth via Supabase
+      RealtimeContext.tsx   — presença multiplayer
+      TrainingContext.tsx   — estado da sessão de treino
+    lib/
+      chatService.ts         — fetch/send/subscribe chat global
+      supabase.ts            — cliente Supabase
+      trainingData.ts        — dados/tipos do treino
+      [*Service.ts]          — serviços por domínio
+  supabase/            — migrations SQL numeradas (01–10)
+```
 
 ## Architecture decisions
 
-_Populate as you build — non-obvious choices a reader couldn't infer from the code (3-5 bullets)._
+- **Chat isolado do multiplayer**: o `chatService.ts` usa um canal Supabase separado (`chat_global_realtime`) sem tocar no `RealtimeStateManager` usado pelo treino.
+- **Sender denormalizado no chat**: `sender_name` é gravado junto com a mensagem para evitar joins em tempo real — troca-off de espaço por velocidade de leitura.
+- **Deduplicação por Set de IDs**: o chat mantém um `Set<string>` de IDs vistos para ignorar eventos realtime duplicados (INSERT que volta pelo canal após o próprio usuário enviar).
+- **Agrupamento de mensagens**: mensagens consecutivas do mesmo remetente ocultam avatar/nome repetido, reduzindo ruído visual.
+- **Realtime via `postgres_changes`**: usa o canal `postgres_changes` do Supabase em vez de Broadcast, garantindo persistência mesmo se o usuário entrar após o envio.
 
 ## Product
 
-_Describe the high-level user-facing capabilities of this app once they exist._
+- **Treino multiplayer**: simulação OSCE com papéis médico/paciente em tempo real, convites, matchmaking, timer sincronizado, recovery de sessão
+- **Checklists clínicos**: builder admin com blocos (roteiro, tarefas, PEP, impressos, classificação)
+- **Gamificação**: XP, níveis, streak diário, conquistas, rankings
+- **Conteúdo**: resumos por especialidade, notas pessoais, notícias, plano de estudos
+- **Chat**: canal global em tempo real (v1); base pronta para diretas e grupos
+- **Admin**: gerenciamento de checklists, resumos, notícias, usuários e observabilidade
 
 ## User preferences
 
-_Populate as you build — explicit user instructions worth remembering across sessions._
+- Todo código incremental e isolado — não quebrar features existentes
+- Não alterar: multiplayer, XP, rankings, conquistas, checklists, notas, admin, auth
 
 ## Gotchas
 
-_Populate as you build — sharp edges, "always run X before Y" rules._
+- **Migrations SQL**: rodar manualmente no Supabase SQL Editor (pasta `supabase/`)
+- `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` são obrigatórios — app não funciona sem eles
+- Chat global requer que a tabela `chat_messages` exista no Supabase e que Realtime esteja habilitado para ela
+- **Não usar** `pnpm dev` na raiz — usar o workflow `artifacts/revalida: web`
 
 ## Pointers
 
-- See the `pnpm-workspace` skill for workspace structure, TypeScript setup, and package details
+- Design system do chat: `src/components/chat/`
+- Serviço de chat: `src/lib/chatService.ts`
+- Migration do chat: `supabase/10_chat_global.sql`
+- Ver `pnpm-workspace` skill para estrutura do monorepo

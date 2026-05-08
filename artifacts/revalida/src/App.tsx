@@ -45,6 +45,7 @@ import PacienteConfig from "@/pages/training/PacienteConfig";
 import MedicoEspera from "@/pages/training/MedicoEspera";
 import SoloConfig from "@/pages/training/SoloConfig";
 import Estacao from "@/pages/training/Estacao";
+import Conversas from "@/pages/Conversas";
 
 const queryClient = new QueryClient();
 
@@ -223,6 +224,14 @@ function Router() {
       <Route path="/treino/estacao">
         <ProtectedRoute>
           <Estacao />
+        </ProtectedRoute>
+      </Route>
+
+      <Route path="/conversas">
+        <ProtectedRoute>
+          <AppShell>
+            <Conversas />
+          </AppShell>
         </ProtectedRoute>
       </Route>
 
