@@ -47,6 +47,7 @@ import SoloConfig from "@/pages/training/SoloConfig";
 import Estacao from "@/pages/training/Estacao";
 import Conversas from "@/pages/Conversas";
 import ChatDirect from "@/pages/ChatDirect";
+import ChatGroup from "@/pages/ChatGroup";
 
 const queryClient = new QueryClient();
 
@@ -239,6 +240,12 @@ function Router() {
       <Route path="/conversas/direto/:userId">
         <ProtectedRoute>
           <ChatDirect />
+        </ProtectedRoute>
+      </Route>
+
+      <Route path="/conversas/grupo/:groupId">
+        <ProtectedRoute>
+          <ChatGroup />
         </ProtectedRoute>
       </Route>
 

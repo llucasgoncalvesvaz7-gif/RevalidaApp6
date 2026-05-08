@@ -11,6 +11,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { ChatMessageBubble } from "@/components/chat/ChatMessageBubble";
 import { ChatInputBar } from "@/components/chat/ChatInputBar";
 import { formatInitials } from "@/lib/format";
+import { useDirectUnread } from "@/hooks/useDirectUnread";
 import {
   buildDirectRoomId,
   fetchDirectMessages,
@@ -28,7 +29,7 @@ type PartnerProfile = {
   avatar_url: string | null;
 };
 
-// ── Formatting helpers (same as Conversas.tsx) ─────────────────────────────────
+// ── Formatting helpers ─────────────────────────────────────────────────────────
 
 function formatMessageTime(iso: string): string {
   try {
@@ -76,6 +77,8 @@ export default function ChatDirect() {
       ? buildDirectRoomId(currentUserId, targetUserId)
       : null;
 
+  const { markRead } = useDirectUnread(currentUserId);
+
   const [partner, setPartner] = useState<PartnerProfile | null>(null);
   const [partnerLoading, setPartnerLoading] = useState(true);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -91,6 +94,11 @@ export default function ChatDirect() {
       setLocation("/conversas");
     }
   }, [currentUserId, targetUserId, setLocation]);
+
+  // Clear unread for this partner as soon as we open the conversation
+  useEffect(() => {
+    if (targetUserId) markRead(targetUserId);
+  }, [targetUserId, markRead]);
 
   // Fetch partner profile
   useEffect(() => {
@@ -112,7 +120,6 @@ export default function ChatDirect() {
     })();
   }, [targetUserId, setLocation]);
 
-  // Dedup + append
   const appendMessage = useCallback((msg: ChatMessage) => {
     if (seenIds.current.has(msg.id)) return;
     seenIds.current.add(msg.id);
@@ -139,12 +146,10 @@ export default function ChatDirect() {
       .finally(() => setMessagesLoading(false));
   }, [roomId]);
 
-  // Scroll after initial load
   useEffect(() => {
     if (!messagesLoading) scrollToBottom(false);
   }, [messagesLoading, scrollToBottom]);
 
-  // Scroll on new messages
   useEffect(() => {
     if (messages.length > 0) scrollToBottom(true);
   }, [messages.length, scrollToBottom]);
@@ -180,7 +185,7 @@ export default function ChatDirect() {
       <header className="sticky top-0 z-40 backdrop-blur-xl bg-background/80 border-b border-border shadow-sm shrink-0">
         <div className="flex items-center gap-3 h-16 max-w-3xl mx-auto px-4">
           <button
-            onClick={() => setLocation("/treino")}
+            onClick={() => setLocation("/conversas")}
             className="p-2 -ml-2 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted transition-colors shrink-0"
             aria-label="Voltar"
           >

@@ -1,25 +1,46 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MessageCircle, Users, Lock, Loader2, Globe, ChevronRight } from "lucide-react";
+import {
+  MessageCircle,
+  Users,
+  Lock,
+  Loader2,
+  Globe,
+  ChevronRight,
+  Plus,
+  Search,
+} from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { format, isToday, isYesterday } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { toast } from "sonner";
 import { useLocation } from "wouter";
 import { useAuth } from "@/contexts/AuthContext";
-import { Badge } from "@/components/ui/badge";
+import { supabase } from "@/lib/supabase";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Input } from "@/components/ui/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
 import { ChatMessageBubble } from "@/components/chat/ChatMessageBubble";
 import { ChatInputBar } from "@/components/chat/ChatInputBar";
 import { ChatGlassButton } from "@/components/chat/ChatGlassButton";
 import { formatInitials } from "@/lib/format";
+import { useDirectUnread } from "@/hooks/useDirectUnread";
 import {
   fetchGlobalMessages,
   sendGlobalMessage,
   subscribeToGlobalMessages,
   fetchDirectConversations,
   subscribeToAllDirectMessages,
+  fetchUserGroups,
+  createGroup,
   type ChatMessage,
   type DirectConversation,
+  type GroupConversation,
 } from "@/lib/chatService";
 
 type ChatTab = "global" | "diretas" | "grupos";
@@ -56,7 +77,6 @@ function isSameDay(a: string, b: string): boolean {
   }
 }
 
-/** Short time label for conversation list items */
 function formatConvTime(iso: string): string {
   try {
     const d = new Date(iso);
@@ -73,6 +93,11 @@ function formatConvTime(iso: string): string {
 export default function Conversas() {
   const { user, profile } = useAuth();
   const [activeTab, setActiveTab] = useState<ChatTab>("global");
+  const currentUserId = user?.id ?? null;
+  const senderName =
+    profile?.display_name || profile?.name || user?.name || "Usuário";
+
+  const { totalUnread } = useDirectUnread(currentUserId);
 
   return (
     <div className="flex flex-col -mx-4 -mt-6 h-[calc(100dvh-9rem)]">
@@ -97,6 +122,11 @@ export default function Conversas() {
           >
             <Users className="h-3.5 w-3.5" />
             Diretas
+            {totalUnread > 0 && (
+              <span className="ml-1 inline-flex items-center justify-center h-4 min-w-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold leading-none">
+                {totalUnread > 9 ? "9+" : totalUnread}
+              </span>
+            )}
           </ChatGlassButton>
 
           <ChatGlassButton
@@ -105,12 +135,6 @@ export default function Conversas() {
           >
             <Lock className="h-3.5 w-3.5" />
             Grupos
-            <Badge
-              variant="secondary"
-              className="text-[9px] px-1.5 py-0 h-4 ml-0.5 font-semibold"
-            >
-              em breve
-            </Badge>
           </ChatGlassButton>
         </div>
       </div>
@@ -118,17 +142,14 @@ export default function Conversas() {
       {/* Tab content */}
       <div className="flex-1 min-h-0">
         {activeTab === "global" && (
-          <GlobalChat
-            userId={user?.id ?? null}
-            senderName={
-              profile?.display_name || profile?.name || user?.name || "Usuário"
-            }
-          />
+          <GlobalChat userId={currentUserId} senderName={senderName} />
         )}
         {activeTab === "diretas" && (
-          <DirectConversationList userId={user?.id ?? null} />
+          <DirectConversationList userId={currentUserId} />
         )}
-        {activeTab === "grupos" && <ComingSoon label="Grupos de estudo" />}
+        {activeTab === "grupos" && (
+          <GroupList userId={currentUserId} senderName={senderName} />
+        )}
       </div>
     </div>
   );
@@ -156,10 +177,11 @@ function GlobalChat({ userId, senderName }: GlobalChatProps) {
   }, []);
 
   const scrollToBottom = useCallback((smooth = false) => {
-    bottomRef.current?.scrollIntoView({ behavior: smooth ? "smooth" : "instant" });
+    bottomRef.current?.scrollIntoView({
+      behavior: smooth ? "smooth" : "instant",
+    });
   }, []);
 
-  // Initial fetch
   useEffect(() => {
     setLoading(true);
     fetchGlobalMessages(100)
@@ -171,21 +193,14 @@ function GlobalChat({ userId, senderName }: GlobalChatProps) {
       .finally(() => setLoading(false));
   }, []);
 
-  // Scroll to bottom after initial load
   useEffect(() => {
-    if (!loading) {
-      scrollToBottom(false);
-    }
+    if (!loading) scrollToBottom(false);
   }, [loading, scrollToBottom]);
 
-  // Scroll to bottom when new messages arrive
   useEffect(() => {
-    if (messages.length > 0) {
-      scrollToBottom(true);
-    }
+    if (messages.length > 0) scrollToBottom(true);
   }, [messages.length, scrollToBottom]);
 
-  // Realtime subscription
   useEffect(() => {
     const unsubscribe = subscribeToGlobalMessages(appendMessage);
     return unsubscribe;
@@ -197,7 +212,6 @@ function GlobalChat({ userId, senderName }: GlobalChatProps) {
       setSending(true);
       try {
         await sendGlobalMessage(userId, text, senderName);
-        // Optimistically the realtime subscription will deliver it back
       } catch {
         toast.error("Não foi possível enviar a mensagem");
       } finally {
@@ -209,7 +223,6 @@ function GlobalChat({ userId, senderName }: GlobalChatProps) {
 
   return (
     <div className="flex flex-col h-full">
-      {/* Messages */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-1">
         {loading ? (
           <div className="flex items-center justify-center h-full">
@@ -222,11 +235,10 @@ function GlobalChat({ userId, senderName }: GlobalChatProps) {
             {messages.map((msg, idx) => {
               const prev = messages[idx - 1];
               const isOwn = msg.user_id === userId;
-              const showDayLabel = !prev || !isSameDay(prev.created_at, msg.created_at);
+              const showDayLabel =
+                !prev || !isSameDay(prev.created_at, msg.created_at);
               const isSameSenderAsPrev =
-                prev &&
-                prev.user_id === msg.user_id &&
-                !showDayLabel;
+                prev && prev.user_id === msg.user_id && !showDayLabel;
 
               return (
                 <motion.div
@@ -259,8 +271,6 @@ function GlobalChat({ userId, senderName }: GlobalChatProps) {
         )}
         <div ref={bottomRef} />
       </div>
-
-      {/* Input */}
       <ChatInputBar
         onSend={handleSend}
         disabled={sending || !userId}
@@ -272,11 +282,7 @@ function GlobalChat({ userId, senderName }: GlobalChatProps) {
 
 // ── Direct Conversation List ───────────────────────────────────────────────────
 
-interface DirectConversationListProps {
-  userId: string | null;
-}
-
-function DirectConversationList({ userId }: DirectConversationListProps) {
+function DirectConversationList({ userId }: { userId: string | null }) {
   const [, setLocation] = useLocation();
   const [conversations, setConversations] = useState<DirectConversation[]>([]);
   const [loading, setLoading] = useState(true);
@@ -293,23 +299,19 @@ function DirectConversationList({ userId }: DirectConversationListProps) {
     }
   }, [userId]);
 
-  // Initial load
   useEffect(() => {
     setLoading(true);
     load();
   }, [load]);
 
-  // Realtime: when a new direct message arrives that involves the current user,
-  // reload the list so it reflects the latest message preview and ordering.
   useEffect(() => {
     if (!userId) return;
     const unsubscribe = subscribeToAllDirectMessages((msg) => {
-      // Check if the current user is a participant in this room
       const parts = msg.room_id.split(":");
       if (parts.length === 3 && (parts[1] === userId || parts[2] === userId)) {
         load();
       }
-    });
+    }, "list");
     return unsubscribe;
   }, [userId, load]);
 
@@ -338,14 +340,11 @@ function DirectConversationList({ userId }: DirectConversationListProps) {
               onClick={() => setLocation(`/conversas/direto/${conv.partnerId}`)}
               className="w-full flex items-center gap-3 px-4 py-3.5 hover:bg-muted/40 active:bg-muted/60 transition-colors text-left"
             >
-              {/* Avatar */}
               <Avatar className="h-11 w-11 shrink-0 border border-border/60">
                 <AvatarFallback className="gradient-primary text-white text-sm font-bold">
                   {formatInitials(conv.partnerName)}
                 </AvatarFallback>
               </Avatar>
-
-              {/* Name + preview */}
               <div className="flex-1 min-w-0">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-sm text-foreground truncate">
@@ -359,14 +358,332 @@ function DirectConversationList({ userId }: DirectConversationListProps) {
                   {conv.lastMessage}
                 </p>
               </div>
-
-              {/* Chevron */}
               <ChevronRight className="h-4 w-4 text-muted-foreground/40 shrink-0" />
             </motion.button>
           ))}
         </AnimatePresence>
       </div>
     </div>
+  );
+}
+
+// ── Group List ─────────────────────────────────────────────────────────────────
+
+function GroupList({
+  userId,
+  senderName,
+}: {
+  userId: string | null;
+  senderName: string;
+}) {
+  const [, setLocation] = useLocation();
+  const [groups, setGroups] = useState<GroupConversation[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [showModal, setShowModal] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!userId) return;
+    try {
+      const gs = await fetchUserGroups(userId);
+      setGroups(gs);
+    } catch {
+      toast.error("Não foi possível carregar os grupos");
+    } finally {
+      setLoading(false);
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    setLoading(true);
+    load();
+  }, [load]);
+
+  const handleGroupCreated = (groupId: string) => {
+    setShowModal(false);
+    setLocation(`/conversas/grupo/${groupId}`);
+  };
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-full">
+        <Loader2 className="h-5 w-5 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col h-full">
+      {/* Sub-header with count + create button */}
+      <div className="flex items-center justify-between px-4 py-2.5 border-b border-border/30 shrink-0">
+        <span className="text-xs font-medium text-muted-foreground">
+          {groups.length === 0
+            ? "Nenhum grupo"
+            : `${groups.length} grupo${groups.length !== 1 ? "s" : ""}`}
+        </span>
+        <button
+          onClick={() => setShowModal(true)}
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:text-primary/80 transition-colors py-1 px-2 rounded-lg hover:bg-primary/10"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          Novo grupo
+        </button>
+      </div>
+
+      {/* List or empty state */}
+      <div className="flex-1 overflow-y-auto">
+        {groups.length === 0 ? (
+          <EmptyGroupList onNew={() => setShowModal(true)} />
+        ) : (
+          <div className="divide-y divide-border/40">
+            <AnimatePresence initial={false}>
+              {groups.map((g, i) => (
+                <motion.button
+                  key={g.groupId}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.2, delay: i * 0.03 }}
+                  onClick={() =>
+                    setLocation(`/conversas/grupo/${g.groupId}`)
+                  }
+                  className="w-full flex items-center gap-3 px-4 py-3.5 hover:bg-muted/40 active:bg-muted/60 transition-colors text-left"
+                >
+                  {/* Group icon */}
+                  <div className="h-11 w-11 rounded-full gradient-primary flex items-center justify-center shrink-0 border border-border/60">
+                    <Users className="h-5 w-5 text-white" strokeWidth={2} />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-sm text-foreground truncate">
+                        {g.name}
+                      </span>
+                      {g.lastMessageAt && (
+                        <span className="text-[11px] text-muted-foreground shrink-0">
+                          {formatConvTime(g.lastMessageAt)}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-sm text-muted-foreground truncate mt-0.5 leading-snug">
+                      {g.lastMessage || "Nenhuma mensagem ainda"}
+                    </p>
+                  </div>
+                  <ChevronRight className="h-4 w-4 text-muted-foreground/40 shrink-0" />
+                </motion.button>
+              ))}
+            </AnimatePresence>
+          </div>
+        )}
+      </div>
+
+      {/* Create Group Modal */}
+      {userId && (
+        <CreateGroupModal
+          open={showModal}
+          onClose={() => setShowModal(false)}
+          onCreated={handleGroupCreated}
+          currentUserId={userId}
+          senderName={senderName}
+        />
+      )}
+    </div>
+  );
+}
+
+// ── Create Group Modal ─────────────────────────────────────────────────────────
+
+type ProfileRow = {
+  id: string;
+  name: string;
+  display_name: string | null;
+};
+
+interface CreateGroupModalProps {
+  open: boolean;
+  onClose: () => void;
+  onCreated: (groupId: string) => void;
+  currentUserId: string;
+  senderName: string;
+}
+
+function CreateGroupModal({
+  open,
+  onClose,
+  onCreated,
+  currentUserId,
+}: CreateGroupModalProps) {
+  const [groupName, setGroupName] = useState("");
+  const [search, setSearch] = useState("");
+  const [users, setUsers] = useState<ProfileRow[]>([]);
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [creating, setCreating] = useState(false);
+
+  // Load users when modal opens
+  useEffect(() => {
+    if (!open) {
+      // Reset on close
+      setGroupName("");
+      setSearch("");
+      setSelected(new Set());
+      return;
+    }
+    setUsersLoading(true);
+    (async () => {
+      const { data } = await supabase
+        .from("profiles")
+        .select("id, name, display_name")
+        .neq("id", currentUserId)
+        .limit(100);
+      setUsers((data ?? []) as ProfileRow[]);
+      setUsersLoading(false);
+    })();
+  }, [open, currentUserId]);
+
+  const filtered = users.filter((u) => {
+    const name =
+      u.display_name?.trim() || u.name?.trim() || "";
+    return name.toLowerCase().includes(search.toLowerCase());
+  });
+
+  const toggleUser = (id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  };
+
+  const handleCreate = async () => {
+    if (!groupName.trim() || selected.size === 0) return;
+    setCreating(true);
+    try {
+      const groupId = await createGroup(
+        groupName.trim(),
+        [...selected],
+        currentUserId,
+      );
+      onCreated(groupId);
+    } catch {
+      toast.error("Não foi possível criar o grupo");
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="max-w-sm mx-auto">
+        <DialogHeader>
+          <DialogTitle>Novo grupo de estudo</DialogTitle>
+        </DialogHeader>
+
+        {/* Group name */}
+        <div className="space-y-3">
+          <Input
+            placeholder="Nome do grupo…"
+            value={groupName}
+            onChange={(e) => setGroupName(e.target.value)}
+            maxLength={60}
+            className="h-10"
+          />
+
+          {/* User search */}
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground pointer-events-none" />
+            <Input
+              placeholder="Buscar colegas…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="pl-8 h-9 text-sm"
+            />
+          </div>
+
+          {/* User list */}
+          <div className="border border-border/60 rounded-xl overflow-hidden max-h-52 overflow-y-auto">
+            {usersLoading ? (
+              <div className="flex items-center justify-center py-8">
+                <Loader2 className="h-4 w-4 animate-spin text-primary" />
+              </div>
+            ) : filtered.length === 0 ? (
+              <p className="text-sm text-muted-foreground text-center py-6">
+                Nenhum colega encontrado
+              </p>
+            ) : (
+              filtered.map((u) => {
+                const name = u.display_name?.trim() || u.name?.trim() || "Usuário";
+                const isSelected = selected.has(u.id);
+                return (
+                  <button
+                    key={u.id}
+                    onClick={() => toggleUser(u.id)}
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 text-left transition-colors border-b border-border/40 last:border-0 ${
+                      isSelected
+                        ? "bg-primary/8"
+                        : "hover:bg-muted/40"
+                    }`}
+                  >
+                    <div
+                      className={`h-4 w-4 rounded border-2 shrink-0 flex items-center justify-center transition-colors ${
+                        isSelected
+                          ? "gradient-primary border-primary"
+                          : "border-muted-foreground/40"
+                      }`}
+                    >
+                      {isSelected && (
+                        <svg
+                          className="h-2.5 w-2.5 text-white"
+                          viewBox="0 0 10 10"
+                          fill="none"
+                        >
+                          <path
+                            d="M2 5l2.5 2.5L8 3"
+                            stroke="currentColor"
+                            strokeWidth="1.5"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      )}
+                    </div>
+                    <Avatar className="h-7 w-7 shrink-0">
+                      <AvatarFallback className="text-[10px] font-bold gradient-primary text-white">
+                        {formatInitials(name)}
+                      </AvatarFallback>
+                    </Avatar>
+                    <span className="text-sm font-medium truncate">{name}</span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          {selected.size > 0 && (
+            <p className="text-xs text-muted-foreground text-center">
+              {selected.size} colega{selected.size !== 1 ? "s" : ""} selecionado{selected.size !== 1 ? "s" : ""}
+            </p>
+          )}
+        </div>
+
+        <DialogFooter className="gap-2">
+          <button
+            onClick={onClose}
+            className="flex-1 h-10 rounded-xl border border-border text-sm font-medium hover:bg-muted transition-colors"
+          >
+            Cancelar
+          </button>
+          <button
+            onClick={handleCreate}
+            disabled={!groupName.trim() || selected.size === 0 || creating}
+            className="flex-1 h-10 rounded-xl gradient-primary text-white text-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-opacity"
+          >
+            {creating ? (
+              <Loader2 className="h-4 w-4 animate-spin mx-auto" />
+            ) : (
+              "Criar grupo"
+            )}
+          </button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -411,18 +728,26 @@ function EmptyDirectList() {
   );
 }
 
-// ── Coming soon ────────────────────────────────────────────────────────────────
-
-function ComingSoon({ label }: { label: string }) {
+function EmptyGroupList({ onNew }: { onNew: () => void }) {
   return (
-    <div className="flex flex-col items-center justify-center h-full gap-3 text-center py-12">
+    <div className="flex flex-col items-center justify-center h-full gap-4 text-center px-8 py-12">
       <div className="w-14 h-14 rounded-full bg-muted flex items-center justify-center">
-        <Lock className="h-6 w-6 text-muted-foreground" strokeWidth={1.5} />
+        <Users className="h-6 w-6 text-muted-foreground" strokeWidth={1.5} />
       </div>
       <div>
-        <p className="font-semibold text-foreground">{label}</p>
-        <p className="text-sm text-muted-foreground mt-1">Em breve disponível</p>
+        <p className="font-semibold text-foreground">Nenhum grupo ainda</p>
+        <p className="text-sm text-muted-foreground mt-1 leading-relaxed">
+          Crie um grupo para estudar com vários colegas ao mesmo tempo
+        </p>
       </div>
+      <button
+        onClick={onNew}
+        className="inline-flex items-center gap-1.5 text-sm font-semibold text-primary hover:underline"
+      >
+        <Plus className="h-4 w-4" />
+        Criar meu primeiro grupo
+      </button>
     </div>
   );
 }
+
