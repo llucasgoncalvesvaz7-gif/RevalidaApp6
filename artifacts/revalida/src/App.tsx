@@ -46,6 +46,7 @@ import MedicoEspera from "@/pages/training/MedicoEspera";
 import SoloConfig from "@/pages/training/SoloConfig";
 import Estacao from "@/pages/training/Estacao";
 import Conversas from "@/pages/Conversas";
+import ChatDirect from "@/pages/ChatDirect";
 
 const queryClient = new QueryClient();
 
@@ -232,6 +233,12 @@ function Router() {
           <AppShell>
             <Conversas />
           </AppShell>
+        </ProtectedRoute>
+      </Route>
+
+      <Route path="/conversas/direto/:userId">
+        <ProtectedRoute>
+          <ChatDirect />
         </ProtectedRoute>
       </Route>
 

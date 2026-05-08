@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Star, Mail, Search, ChevronLeft, Users, Wifi, WifiOff, UserCheck } from "lucide-react";
+import { Star, Mail, MessageCircle, Search, ChevronLeft, Users, Wifi, WifiOff, UserCheck } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useLocation } from "wouter";
 import { Card } from "@/components/ui/card";
@@ -371,6 +371,21 @@ export default function UsuariosLista() {
                     !inviteDisabled && canInvite ? "" : "opacity-40"
                   }`} />
                 </button>
+
+                {/* Chat direto — apenas usuários reais */}
+                {u.isReal && (
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setLocation(`/conversas/direto/${u.id}`);
+                    }}
+                    aria-label="Mensagem direta"
+                    title="Enviar mensagem direta"
+                    className="shrink-0 p-2 rounded-lg transition-colors text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    <MessageCircle className="w-5 h-5" />
+                  </button>
+                )}
               </motion.div>
             );
           })}
